@@ -161,8 +161,42 @@ Some slices have a private registry at `registry.__TENANT__.cloud.2143.me`. Its
 push and pull credentials are in OpenBao at `kv/registry`, with the keys `registry`,
 `pushUser`, `pushPassword`, `pullUser` and `pullPassword`.
 
-Every namespace you create already has the pull Secret `registry-pull`, so pulling
-needs only a reference from the pod spec:
+Pulling needs a pull Secret in every namespace that pulls images. Nothing creates
+it for you: commit an ExternalSecret such as `deploy/registry-pull.yaml`, with
+`metadata.namespace` set to that namespace. One file per namespace, each producing
+the Secret `registry-pull` in its own namespace.
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: registry-pull
+  namespace: t-__TENANT__-web
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: openbao
+    kind: SecretStore
+  target:
+    name: registry-pull
+    creationPolicy: Owner
+    template:
+      type: kubernetes.io/dockerconfigjson
+      engineVersion: v2
+      data:
+        .dockerconfigjson: '{"auths":{"registry.__TENANT__.cloud.2143.me":{"auth":"{{ printf "%s:%s" .user .password | b64enc }}"}}}'
+  data:
+    - secretKey: user
+      remoteRef:
+        key: registry
+        property: pullUser
+    - secretKey: password
+      remoteRef:
+        key: registry
+        property: pullPassword
+```
+
+Then reference it from the pod spec:
 
 ```yaml
 spec:
