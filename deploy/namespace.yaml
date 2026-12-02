@@ -1,0 +1,9 @@
+# Your first namespace. Add more as t-__TENANT__-<name> (lowercase, up to 5 in total).
+# Prune=false: deleting this file leaves the namespace and its data in place.
+# To really delete it, remove this annotation, push, then delete the file.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: t-__TENANT__-web
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
