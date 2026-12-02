@@ -8,42 +8,86 @@ deploys from this repository; the platform side of the tenant lives in
 ## Getting access
 
 Access follows from the Pocket ID group `tenant-__TENANT__-admin`; nothing else is
-per person. On your own machine:
+per person. You need a Pocket ID account at <https://au.2143.me> in that group.
+After you are added, it can take up to five minutes before the tailnet lets you in.
 
-1. Install [tailscale](https://tailscale.com/download) and `kubelogin`
-   (`brew install int128/kubelogin/kubelogin`, `kubectl krew install oidc-login`,
-   or `kubelogin-oidc` on Nix).
-2. Join the platform tailnet and sign in with Pocket ID:
+### 1. Install the tools
 
-   ```bash
-   tailscale up --login-server https://net.cloud.2143.me
-   ```
+**macOS** (Homebrew):
 
-   Keep tailscale's DNS on (the default): `kube.cloud.2143.me` resolves to the
-   API only inside the tailnet. The tailnet reaches the Kubernetes API and
-   nothing else.
-3. Fetch the shared kubeconfig and sign in:
+```bash
+brew install kubectl kubelogin
+```
 
-   ```bash
-   curl -fsSLo ~/.kube/cloud.yaml https://raw.githubusercontent.com/2143-Labs/cloud-argo/main/docs/kubeconfig.yaml
-   export KUBECONFIG=~/.kube/cloud.yaml
-   kubectl get ns          # opens a browser for Pocket ID; rerun if it times out
-   kubectl create ns t-__TENANT__-web
-   kubectl config set-context --current --namespace t-__TENANT__-web
-   kubectl auth whoami     # group oidc:tenant-__TENANT__-admin
-   ```
+Then Tailscale, one of:
 
-4. Web UIs, both through Pocket ID:
-   - Argo CD: <https://argo.cloud.2143.me>, project `__TENANT__`.
-   - OpenBao: <https://bao.cloud.2143.me/ui/>, namespace `t-__TENANT__`, method OIDC,
-     role `tenant`.
+- **You already use the Tailscale app:** keep it. Option-click its menu-bar icon,
+  open **Debug**, then under **Custom Login Server** choose **Add Account…**, enter
+  `https://net.cloud.2143.me` and sign in with Pocket ID. Your own tailnet stays
+  in the app as a second account to switch back to. Skip step 2.
+- **You do not:** use Homebrew's command-line Tailscale.
+
+  ```bash
+  brew install tailscale
+  sudo brew services start tailscale
+  ```
+
+**NixOS** (in `configuration.nix`, then rebuild):
+
+```nix
+services.tailscale.enable = true;
+environment.systemPackages = with pkgs; [ kubectl kubelogin-oidc ];
+```
+
+**Anything else:** Tailscale from <https://tailscale.com/download>, `kubectl` from
+<https://kubernetes.io/docs/tasks/tools/>, and kubelogin from
+<https://github.com/int128/kubelogin#setup> (`kubectl krew install oidc-login` works everywhere).
+
+### 2. Join the platform tailnet
+
+```bash
+sudo tailscale up --login-server https://net.cloud.2143.me
+```
+
+Open the link it prints and sign in with Pocket ID. Keep Tailscale's DNS on (the
+default): `kube.cloud.2143.me` only resolves inside this tailnet.
+
+While you are connected, **all** DNS on your machine goes through the tailnet (to
+1.1.1.1), and any other tailnet you use is switched off; Tailscale runs one at a time.
+`sudo tailscale down` disconnects and puts both back. The tailnet reaches the
+Kubernetes API and nothing else.
+
+### 3. Get the kubeconfig and sign in
+
+```bash
+mkdir -p ~/.kube
+curl -fsSLo ~/.kube/cloud.yaml https://raw.githubusercontent.com/2143-Labs/cloud-argo/main/docs/kubeconfig.yaml
+export KUBECONFIG=~/.kube/cloud.yaml
+kubectl get ns          # opens a browser for Pocket ID; rerun if it times out
+kubectl auth whoami     # shows the group oidc:tenant-__TENANT__-admin
+```
+
+`kubectl get ns` lists your namespaces. If the list is empty, create one:
+`kubectl create ns t-__TENANT__-web`. Then make it the default:
+`kubectl config set-context --current --namespace t-__TENANT__-web`.
+
+`export` only lasts for this shell. To keep it: if you have no `~/.kube/config`, save
+the file as `~/.kube/config` instead of `cloud.yaml`; otherwise add the `export` line
+to your shell's startup file.
+
+### 4. Web UIs, both through Pocket ID
+
+- Argo CD: <https://argo.cloud.2143.me>, project `__TENANT__`.
+- OpenBao: <https://bao.cloud.2143.me/ui/>, namespace `t-__TENANT__`, method OIDC,
+  role `tenant`. Store secrets under `kv/`.
 
 ## What you have
 
 |Thing|Value|
 |---|---|
-|Namespaces|None to start. Create them with `kubectl create ns t-__TENANT__-<name>` (lowercase), up to 5. `kubectl delete ns` removes one and everything in it.|
+|Namespaces|Yours are named `t-__TENANT__-<name>` (lowercase), up to 5. `kubectl get ns` lists them, `kubectl create ns t-__TENANT__-<name>` adds one, and `kubectl delete ns` removes one and everything in it.|
 |Quota|One budget shared across all your namespaces. See it with `kubectl describe resourcequota` and `kubectl describe limitrange` in any of them.|
+|Bandwidth|Some slices cap each pod's bandwidth. `kubectl describe pod <name>` shows the cap as the `kubernetes.io/ingress-bandwidth` and `egress-bandwidth` annotations; no annotations means no cap.|
 |Argo CD Applications|namespace `t-__TENANT__-argo`, project `__TENANT__`|
 |Public hostnames|`*.__TENANT__.cloud.2143.me` (Gateway `t-__TENANT__` in namespace `traefik`, wildcard certificate already issued)|
 |Secrets|OpenBao namespace `t-__TENANT__`, KV mount `kv`; read them with an ExternalSecret against the SecretStore `openbao`, which exists in every namespace you create|
@@ -64,9 +108,8 @@ EndpointSlices or SecretStores.
 
 ## Deploying
 
-Create the namespace first: `kubectl create ns t-__TENANT__-web`.
-
-Create an Application in `t-__TENANT__-argo` that points at a path in this repository:
+Create an Application in `t-__TENANT__-argo` that points at a path in this repository.
+The destination namespace must exist first (`kubectl create ns t-__TENANT__-web`):
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -90,8 +133,7 @@ spec:
 Argo syncs as your tenant's deployer account, with the same rights you have in
 your namespaces. It cannot create Roles, RoleBindings, NetworkPolicies,
 ResourceQuotas or LimitRanges; create Roles and RoleBindings with `kubectl`
-instead. Create a namespace with `kubectl create ns` before an Application
-targets it.
+instead.
 
 Route a hostname to a Service with an HTTPRoute:
 
