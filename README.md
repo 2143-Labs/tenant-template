@@ -16,8 +16,9 @@ nothing to install.
   `t-__TENANT__-<name>` (lowercase, at most 5 namespaces in total). See
   `deploy/namespace.yaml` for the first one.
 - Any object without `metadata.namespace` lands in `t-__TENANT__-web`.
-- Removing a file deletes the object it described, except namespaces that carry
-  `argocd.argoproj.io/sync-options: Prune=false`.
+- Removing a file deletes the object it described. Namespaces are the exception:
+  removing a `Namespace` file never deletes the namespace or its data (see
+  [Namespaces](#more-namespaces)).
 - Helm charts and manifests from other repositories are deployed by putting an
   Argo CD `Application` in `deploy/`, with `metadata.namespace: t-__TENANT__-argo`
   and `spec.project: __TENANT__`. Argo only accepts repositories on your slice's
@@ -118,6 +119,8 @@ kind: Application
 metadata:
   name: chart
   namespace: t-__TENANT__-argo
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
 spec:
   project: __TENANT__
   source:
@@ -132,7 +135,57 @@ spec:
     namespace: t-__TENANT__-web
   syncPolicy:
     automated: {prune: true, selfHeal: true}
+    retry: {limit: 5, refresh: true}
 ```
+
+The finalizer makes removing this file delete what the Application installed;
+without it the installed objects stay behind. `retry.refresh` makes a failed sync
+retry with your latest commit, so a fix you push is picked up within minutes.
+
+### More namespaces
+
+Add a `Namespace` file under `deploy/` named `t-__TENANT__-<name>`. Put the
+workloads for that namespace in their own directory (say `apps/worker/`) and
+deploy it with an Application in `deploy/` whose destination is the new namespace:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: t-__TENANT__-worker
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: worker
+  namespace: t-__TENANT__-argo
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: __TENANT__
+  source:
+    repoURL: https://github.com/2143-Labs/tenant-__TENANT__.git
+    targetRevision: main
+    path: apps/worker
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: t-__TENANT__-worker
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    retry: {limit: 5, refresh: true}
+```
+
+Do not put workloads for a brand-new namespace directly in `deploy/` in the same
+push that creates it: Argo checks every object before it creates anything, your
+account has no rights yet in a namespace that does not exist, and the whole sync
+is refused. (Workloads for `t-__TENANT__-web` in `deploy/` are fine.)
+
+Removing a `Namespace` file does not delete the namespace: the platform owns
+namespaces and Argo CD never removes them, so your data is never lost to a
+stray commit. To delete one, ask the platform owner, or run
+`kubectl delete ns t-__TENANT__-<name>` with the optional kubectl access below.
 
 Argo syncs as your tenant's deployer account, with the same rights you have in
 your namespaces. It cannot create NetworkPolicies, ResourceQuotas, LimitRanges,
@@ -220,7 +273,7 @@ The commands mentioned below run in the optional kubectl shell in the last secti
 
 |Thing|Value|
 |---|---|
-|Namespaces|Named `t-__TENANT__-<name>` (lowercase), up to 5 including `t-__TENANT__-argo`. Declare each one as a `Namespace` object under `deploy/`; deleting that file (once its `Prune=false` annotation is removed) deletes the namespace and everything in it.|
+|Namespaces|Named `t-__TENANT__-<name>` (lowercase), up to 5 including `t-__TENANT__-argo`. Declare each one as a `Namespace` object under `deploy/` (see [More namespaces](#more-namespaces)). Removing the file never deletes the namespace; deleting a namespace deletes everything in it.|
 |Quota|One budget shared across all your namespaces. See it with `kubectl describe resourcequota` and `kubectl describe limitrange` in any of them.|
 |Bandwidth|Some slices cap each pod's bandwidth. `kubectl describe pod <name>` shows the cap as the `kubernetes.io/ingress-bandwidth` and `egress-bandwidth` annotations; no annotations means no cap.|
 |Argo CD Applications|namespace `t-__TENANT__-argo`, project `__TENANT__`|
