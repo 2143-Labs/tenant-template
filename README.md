@@ -20,9 +20,10 @@ nothing to install.
   `argocd.argoproj.io/sync-options: Prune=false`.
 - Helm charts and manifests from other repositories are deployed by putting an
   Argo CD `Application` in `deploy/`, with `metadata.namespace: t-__TENANT__-argo`
-  and `spec.project: __TENANT__`.
+  and `spec.project: __TENANT__`. Argo only accepts repositories on your slice's
+  list (this one by default); ask the platform owner to add others.
 - Statuses and pod logs are in the Argo CD UI, Application `root`. Secrets are in
-  OpenBao. Neither needs a VPN, and you never need kubectl.
+  OpenBao. Neither needs a VPN, and deploying never needs kubectl.
 
 ## Getting access
 
@@ -66,7 +67,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: app
-          image: registry.k8s.io/pause:3.10
+          image: registry.k8s.io/pause:3.10   # your image, listening on 8080
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
@@ -107,7 +108,9 @@ or container level.
 
 `deploy/chart.yaml`: an Application in `t-__TENANT__-argo` that installs a chart
 into `t-__TENANT__-web`. The same shape deploys a path in another repository,
-using `path` instead of `chart`.
+using `path` instead of `chart`. The chart repository (or other repository) must
+first be added to your slice by the platform owner (`repos` in
+`tenants/__TENANT__.yaml` in cloud-argo); until then Argo refuses the Application.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
